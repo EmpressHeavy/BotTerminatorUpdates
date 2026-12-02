@@ -141,10 +141,14 @@ def test_removal_logged_only_when_confirmed(env):
         def remove(self, account):
             self.calls.append(("remove", account["handle"].lstrip("@")))
             return RemovalResult("ok", "said ok")             # but the account still follows
-    run(env, Sticky())
+    a = Sticky()
+    s = run(env, a)
     h = hist(env)
-    assert any(e.get("status") == "REMOVAL_NOT_CONFIRMED" for e in h)
+    pending = [e for e in h if e.get("status") == "REMOVAL_PENDING"]
+    assert pending and all(e.get("awaiting_retry") is True for e in pending)
     assert not any(e.get("status") == "REMOVED" for e in h)
+    assert s["removed"] == 0 and len(s["pending"]) == len(sel)
+    assert len([c for c in a.calls if c[0] == "remove"]) == 2 * len(sel)  # one retry each, never parallel
 
 
 def test_removed_entries_confirmed(env):

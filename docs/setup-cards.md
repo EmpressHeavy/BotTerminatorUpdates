@@ -252,3 +252,4 @@ The image is a pre-generated QR for the Stripe link. Cash App, Venmo, and X Mone
 - **Monthly check-in cards:** see `routines/routine-prompts.md`.
 - There is **no** card for automatic updates (always on).
 - **Optional tip prompt (v3.5.24):** not a setup card and not an on/off setting. After 10 completed scans or work sessions, and then on the cadence above. Never during first-run setup.
+- **Scope, cadence, and auto-removal (v3.5.26):** five two-option cards from `owner_prefs.setup_cards`, asked at setup and again at the monthly check-in. Auto-removal is off unless the owner turns it on. Scope defaults to Everything suspicious. CSV backup defaults to weekly, list check to nightly, daily scan to on. The monthly on/off card also has an Auto-removal row. Switches apply to future runs only.

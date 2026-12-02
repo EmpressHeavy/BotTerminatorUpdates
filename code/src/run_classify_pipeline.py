@@ -9,6 +9,28 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+def _verified_report_line(classifications) -> str:
+    """One line for the nightly scan report. No badge read stays a no-read line, never a guess."""
+    try:
+        from . import visual_verified as vv
+    except ImportError:  # pragma: no cover
+        import visual_verified as vv
+    records = []
+    for item in classifications or []:
+        if isinstance(item, dict):
+            records.append(item)
+            continue
+        if not isinstance(item, (tuple, list)):
+            continue
+        for part in item:
+            raw = getattr(part, "raw", None)
+            if isinstance(raw, dict) and any(k in raw for k in ("badge_state", "visual_profile", "elements")):
+                records.append(raw)
+            elif isinstance(part, dict) and any(k in part for k in ("badge_state", "visual_profile", "elements")):
+                records.append(part)
+    return vv.report_line(records)
+
+
 try:  # Works as a module and as `python src/run_classify_pipeline.py`.
     from .build_snapshot import build_snapshot, candidate_from_raw
     from .classify import classify
@@ -176,6 +198,7 @@ def run_pipeline(
         "snapshot_dir": str(snapshot_dir),
         "note": note,
         "metrics": metrics,
+        "verified_check": _verified_report_line(classifications),
         "classification_coverage": {
             "total": batch["total"], "classified": batch["classified"],
             "not_evaluated": batch["not_evaluated"], "chunks": batch["chunks"],

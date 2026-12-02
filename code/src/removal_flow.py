@@ -6,10 +6,21 @@ import re
 ROUND_SIZE = 5
 SECONDS_APART = 10
 ALLOWED_OWNER_FILE = "csv_backup"
+OVERFLOW_ACCESSIBLE_NAME = "More"
+OVERFLOW_TEST_ID = "userActions"
+MENU_ITEM = "Remove this follower"
+FORBIDDEN_CONTROLS = ("X Money", "Pay", "Tip", "Send money", "Payment")
+PAY_PROMPT_MARKERS = ("passkey", "security key", "security-key", "x money", "payment prompt")
+PAGE_STOP_TEXT = "something went wrong"
+SKIP_PROFILE_STATES = ("suspended", "missing", "not_following", "not_followed", "content_warning",
+                       "unavailable", "not_found")
+PARALLEL = False
 REQUIRED_SKILL_TERMS = (
     "computerUse", "request_box_help", "sign-in skill", "Remove this follower",
     "Mark all 5 for termination", "10 seconds", "Follows you", "Graveyard",
     "rounds of 5", "CSV backup", "x.com/<handle>",
+    "userActions", "awaiting_retry", "Something went wrong", "passkey", "one at a time",
+    "icon-verified",
 )
 FLOW_STEPS = (
     "review flagged followers in chat in rounds of 5: clickable x.com link, label, reason, stats",
@@ -39,3 +50,54 @@ def check_text(text):
 
 def missing_terms(text):
     return [t for t in REQUIRED_SKILL_TERMS if t not in text]
+
+
+def removal_click_plan(account: dict) -> dict:
+    """What the signed-in browser must do for one account. Never a pay or tip control."""
+    handle = str((account or {}).get("handle") or (account or {}).get("username") or "").lstrip("@")
+    return {
+        "one_at_a_time": True,
+        "parallel": PARALLEL,
+        "spacing_seconds": SECONDS_APART,
+        "open": f"https://x.com/{handle}" if handle else "https://x.com/<handle>",
+        "confirm_before": "Follows you",
+        "overflow": {
+            "accessible_name": OVERFLOW_ACCESSIBLE_NAME,
+            "test_id": OVERFLOW_TEST_ID,
+            "never_click": list(FORBIDDEN_CONTROLS),
+        },
+        "menu_must_contain": MENU_ITEM,
+        "on_pay_or_passkey": "cancel and stop",
+        "confirm_after_reload": "Follows you is gone",
+        "retry_once_if_still_following": True,
+        "if_still_following": "PENDING awaiting_retry",
+        "skip_profiles": list(SKIP_PROFILE_STATES),
+        "stop_day_on": ["Something went wrong", "warning", "rate limit"],
+    }
+
+
+def is_pay_prompt(status: str, message: str = "") -> bool:
+    blob = f"{status or ''} {message or ''}".lower()
+    return status in {"pay_prompt", "passkey", "security_key"} or any(m in blob for m in PAY_PROMPT_MARKERS)
+
+
+def page_stop_reason(fresh: dict | None) -> str | None:
+    """Something went wrong, or an account-level warning or rate limit, stops the run for the day."""
+    fresh = fresh or {}
+    blob = " ".join(str(fresh.get(k) or "") for k in ("page_notice", "page_error", "notice", "warning", "message")).lower()
+    if PAGE_STOP_TEXT in blob:
+        return "something went wrong"
+    state = str(fresh.get("profile_state") or fresh.get("account_state") or "").lower().replace("-", " ").replace("_", " ")
+    if "something went wrong" in state:
+        return "something went wrong"
+    if state in {"warning", "rate limit", "rate limited"}:
+        return "warning" if state == "warning" else "rate limit"
+    return None
+
+
+def profile_skip_reason(fresh: dict | None) -> str | None:
+    state = str((fresh or {}).get("profile_state") or (fresh or {}).get("account_state") or "")
+    state = state.lower().replace("-", "_").replace(" ", "_")
+    if state in SKIP_PROFILE_STATES:
+        return state
+    return None

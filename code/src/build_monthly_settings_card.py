@@ -61,9 +61,16 @@ def build(prior_cleanup: dict | None = None, lists_enabled: bool | None = None, 
                KEEP_ALL]
     assert len(buttons) <= MAX_OPTIONS
     settings = list(range(1, 9 if line8 else 8))
+    try:
+        from . import owner_prefs as prefs
+    except ImportError:  # pragma: no cover
+        import owner_prefs as prefs
+    prefs_line = prefs.status_line(cfg) if cfg is not None else None
     return {"intro": INTRO, "instruction": INSTRUCTION, "buttons": buttons, "settings": settings,
             "extra_companion_lines": [x for x in (line8, lists_line(lists_enabled), tr.status_line(cfg), mem.status_line(cfg),
-                                                                         rec.status_line(cfg) if cfg and "records" in cfg else None) if x], "multi_select": True}
+                                                                         rec.status_line(cfg) if cfg and "records" in cfg else None,
+                                                                         prefs_line) if x], "multi_select": True,
+            "choice_cards": prefs.monthly_cards(cfg) if cfg is not None else []}
 
 
 # ---------- v3.5.17: every on/off setting (including Hive Mind) in one multi-select toggle card ----------
@@ -77,10 +84,15 @@ def _on(v) -> str:
 def toggle_settings(cfg: dict | None = None, hive_enabled: bool | None = True) -> list[dict]:
     """Each on/off setting with its current state. Only what the owner picks is flipped."""
     cfg = cfg or {}
+    try:
+        from . import owner_prefs as prefs
+    except ImportError:  # pragma: no cover
+        import owner_prefs as prefs
     rows = [("list_checks", "List checks", bool((cfg.get("lists") or {}).get("enabled"))),
             ("front_door_reminder", "Front-door reminder", bool((cfg.get("daily_scan") or {}).get("reminder_via_front_door"))),
             ("terminate_reminder", "Terminate reminder", bool(tr.section(cfg)["enabled"])),
             ("memory_backup", "Memory backup", bool(mem.section(cfg)["backup"]["enabled"])),
+            ("auto_removal", "Auto-removal", prefs.auto_removal_enabled(cfg)),
             ("hive_mind", "Hive Mind", bool(hive_enabled))]
     return [{"key": k, "label": f"{name}: {_on(v)}", "state": v} for k, name, v in rows]
 

@@ -168,6 +168,12 @@ def test_every_card_builder_has_at_most_six_options(root, beta_env):
     import tip_prompt
     chk("tip_prompt.card", tip_prompt.card()["options"])
     chk("build_monthly_settings_card.build_toggle_card", bmc.build_toggle_card({}, True)["options"])
+    import owner_prefs as op
+    chk("owner_prefs.auto_removal_card", op.auto_removal_card()["options"])
+    chk("owner_prefs.scope_card", op.scope_card()["options"])
+    chk("owner_prefs.csv_cadence_card", op.csv_cadence_card()["options"])
+    chk("owner_prefs.list_cadence_card", op.list_cadence_card()["options"])
+    chk("owner_prefs.daily_scan_card", op.daily_scan_card()["options"])
     assert set(checked) == EXPECTED_BUILDERS
 
 
@@ -181,7 +187,9 @@ EXPECTED_BUILDERS = {"lists_scan.scope_card", "list_cards.build_cards", "list_ca
                      "terminate_reminder.cadence_card", "terminate_reminder.cadence_more_card",
                      "records.setup_card", "records.upgrade_card", "records.migration_card",
                      "hive_setup.off_request_card", "build_monthly_settings_card.build_toggle_card",
-                     "tip_prompt.card"}
+                     "tip_prompt.card", "owner_prefs.auto_removal_card", "owner_prefs.scope_card",
+                     "owner_prefs.csv_cadence_card", "owner_prefs.list_cadence_card",
+                     "owner_prefs.daily_scan_card"}
 
 
 def test_no_unlisted_card_builder_in_src():
@@ -195,4 +203,4 @@ def test_no_unlisted_card_builder_in_src():
 EXPECTED_FILES = {"lists_scan.py", "list_cards.py", "build_candidate_cards.py", "review_followup.py",
                   "graveyard_return_cards.py", "graveyard_returns.py", "inactive_mutuals.py",
                   "build_monthly_settings_card.py", "terminate_reminder.py", "records.py", "hive_setup.py",
-                  "tip_prompt.py"}
+                  "tip_prompt.py", "owner_prefs.py"}

@@ -14,6 +14,23 @@ TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 TIP_STEP = ("optional tip, after the scan results are already delivered and never during first-run setup: "
             "tip_prompt.record_use(user_key, kind='scan'); send the prompt only when show is true. "
             "Never wait on it and never block or delay this scan. Bot Terminator stays free.")
+VERIFIED_STEP = ("verified check: one line in the run report from visual_verified.summary_line "
+                 "(blue badge only: data-testid icon-verified, or the svg aria-label next to the display name; "
+                 "never page text, a URL, a bio, or a paid X API; an unknown badge skips that account and the run continues)")
+
+
+def _lists_on_this_daily_run(cfg: dict) -> bool:
+    """List checks ride along with the daily scan when they are on and the cadence is nightly.
+
+    Weekly list checks are a separate schedule, so they are not part of this daily run.
+    A missing cadence is nightly (the default)."""
+    if not (cfg.get("lists") or {}).get("enabled"):
+        return False
+    try:
+        from . import owner_prefs as prefs
+    except ImportError:  # pragma: no cover
+        import owner_prefs as prefs
+    return prefs.list_check_nightly(cfg)
 
 
 def validate_time(t: str) -> str:
@@ -31,7 +48,7 @@ def scan_steps(cfg: dict) -> list[str]:
              "scan new followers (signed-in browser: Profile > Followers)",
              "card 1: likely bots (build_candidate_cards.render_cards)",
              "card 2: inactive mutuals (inactive_mutuals.build_card)"]
-    if (cfg.get("lists") or {}).get("enabled"):
+    if _lists_on_this_daily_run(cfg):
         steps += ["lists: scope card first (lists_scan.scope_card): 'Only lists from people I don't follow back' "
                   "or 'Show all lists'; that run sticks to the choice",
                   "lists: rescan lists you're on (signed-in browser: Profile > Lists > Lists you're on; "
@@ -42,12 +59,23 @@ def scan_steps(cfg: dict) -> list[str]:
                   "on each 'Remove me ...' tap: leave the chosen lists NOW, one at a time (list_flow, "
                   "docs/list_runbook.md); write each list to List Graveyard the moment its task finishes",
                   "card: repeat offenders (list_cards.build_repeat_offender_card)"]
+    steps.append(VERIFIED_STEP)
     steps.append(TIP_STEP)
     return steps
 
 
 def routine_spec(cfg: dict) -> dict:
     scan = cfg.get("daily_scan") or {}
+    try:
+        from . import owner_prefs as prefs
+    except ImportError:  # pragma: no cover
+        import owner_prefs as prefs
+    if not prefs.daily_scan_on(cfg):
+        return {"name": "Bot Terminator daily scan", "enabled": False, "on_demand": True, "cron": None,
+                "time_zone": cfg.get("time_zone") or "America/Los_Angeles", "steps": scan_steps(cfg),
+                "reminder_via_front_door": bool(scan.get("reminder_via_front_door")),
+                "removes_without_marks": False, "cadence": prefs.cadence(cfg),
+                "note": "Daily scan is off. Cleanups run when the owner asks."}
     t = validate_time(scan.get("time", ""))
     hh, mm = t.split(":")
     tr = cfg.get("terminate_reminder") or {}
@@ -58,4 +86,4 @@ def routine_spec(cfg: dict) -> dict:
             # the bot's own chat nudge (daily or weekly) is a separate routine (terminate_reminder.routine_spec); nothing here sends it
             "terminate_reminder": ({"enabled": True, "time": tr.get("time"), "routine": "Bot Terminator terminate reminder"}
                                    if tr.get("enabled") else {"enabled": False}),
-            "removes_without_marks": False}
+            "removes_without_marks": False, "cadence": prefs.cadence(cfg)}

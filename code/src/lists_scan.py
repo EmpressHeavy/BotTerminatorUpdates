@@ -35,9 +35,18 @@ STRONG = ("harass", "harassment", "harassers", "hate", "haters", "hate list", "s
           "block list", "to block", "block these", "mass block", "mass report", "report these", "report them",
           "dogpile", "targets", "to target", "targeting", "mock", "mocking", "idiots", "morons", "losers",
           "clowns", "lunatics", "grifters", "nazis", "bigots", "doxx", "stalk", "trolls to", "enemies")
-# Could go either way: REVIEW (watched), never NEGATIVE on their own.
-WEAK = ("bot", "bots", "fake", "fakes", "troll", "trolls", "sus", "suspicious", "drama", "beef", "exposed",
+# Could go either way: REVIEW (watched), never NEGATIVE on their own. "bots" is hostile (below), not ambiguous.
+WEAK = ("bot", "fake", "fakes", "troll", "trolls", "sus", "suspicious", "drama", "beef", "exposed",
         "callout", "receipts", "trash", "garbage", "cringe", "creep", "creeps", "liars", "frauds", "shills")
+# Hostile, insulting, or slur list names (v3.5.26). NEGATIVE unless a soften word is also present
+# ("best bots" stays a look, not a flag). "*" and leetspeak count as the letter they stand in for.
+HOSTILE_WORDS = (
+    "xbots", "bots",
+    "idiots", "idiot", "morons", "moron", "losers", "loser", "scum", "imbeciles", "imbecile",
+    "dumbasses", "dumbass", "freaks", "freak",
+    "retards", "retard", "retarded",
+)
+_LEET_EXTRA = {"a": "@4", "b": "8", "e": "3", "g": "9", "i": "1!", "l": "1", "o": "0", "s": "$5", "t": "7+"}
 # Context that turns a match into REVIEW (e.g. "anti-spam", "bot builders").
 SOFTEN = ("favorite", "favourite", "best", "love", "great", "helpful", "builders", "developers", "devs",
           "research", "against", "fighting", "anti-spam", "anti spam", "anti-scam", "protect", "safety",
@@ -46,6 +55,26 @@ SOFTEN = ("favorite", "favourite", "best", "love", "great", "helpful", "builders
 
 def _has(text: str, words) -> list[str]:
     return [w for w in words if re.search(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", text)]
+
+
+def _hostile_class(ch: str) -> str:
+    raw = ch + _LEET_EXTRA.get(ch, "") + "*"
+    out = []
+    for c in dict.fromkeys(raw):
+        out.append("\\" + c if c in "\\]^-" else c)
+    return "[" + "".join(out) + "]"
+
+
+def _hostile_pattern(word: str):
+    body = r"[\W_]*".join(_hostile_class(ch) for ch in word.lower())
+    return re.compile(r"(?<![a-z0-9])" + body + r"(?![a-z0-9])", re.I)
+
+
+_HOSTILE_PATTERNS = [(w, _hostile_pattern(w)) for w in HOSTILE_WORDS]
+
+
+def _hostile_hits(text: str) -> list[str]:
+    return [w for w, pat in _HOSTILE_PATTERNS if pat.search(text)]
 
 
 def mutual(rec: dict) -> Any:
@@ -65,12 +94,15 @@ def classify_list(rec: dict) -> dict:
     text = " ".join(str(rec.get(k) or "") for k in ("name", "description") if rec.get(k) != NA).lower()
     for pn in PRODUCT_NAMES:
         text = text.replace(pn, " ")
+    hostile = _hostile_hits(text)
     strong, weak, soft = _has(text, STRONG), _has(text, WEAK), _has(text, SOFTEN)
-    if strong and not soft:
-        tone, why = NEGATIVE, "negative content: " + ", ".join(strong)
-    elif strong or weak:
+    hits = list(dict.fromkeys(hostile + strong))
+    if hits and not soft:
+        tone, why = NEGATIVE, "negative content: " + ", ".join(hits)
+    elif strong or weak or hostile:
         tone = REVIEW
-        why = "unclear: " + ", ".join(strong + weak) + (f" (with {', '.join(soft)})" if soft else "")
+        why = "unclear: " + ", ".join(list(dict.fromkeys(hostile + strong + weak))) + (
+            f" (with {', '.join(soft)})" if soft else "")
     else:
         tone, why = OK, "nothing negative found"
     watch = tone == REVIEW

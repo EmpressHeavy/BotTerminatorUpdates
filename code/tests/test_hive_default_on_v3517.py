@@ -45,7 +45,8 @@ def test_off_flow():
 
 def test_monthly_toggle_card_and_routine():
     card = mc.build_toggle_card({}, True)
-    assert card["multi_select"] and "Hive Mind: ON" in card["options"] and len(card["options"]) == 5
+    assert card["multi_select"] and "Hive Mind: ON" in card["options"] and len(card["options"]) == 6
+    assert "Auto-removal: OFF" in card["options"]
     assert all(PROMPT not in x for x in card["companion_lines"] + [card["prompt"]])
     assert "never your personal info" in card["companion_lines"][0] and "once a week" in card["companion_lines"][0]
     assert mc.apply_toggles(card, ["Hive Mind: ON"]) == {"hive_mind": False}

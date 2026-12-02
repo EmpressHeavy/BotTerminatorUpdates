@@ -175,5 +175,24 @@ def build_cards_for_snapshot(user_key: str, snapshot_id: str, root=None, *, batc
     gy = [{"handle": g.get("handle"), "user_id": g.get("x_user_id")} for g in removed_entries(user_key, root)]
     kw["graveyard"] = list(kw.get("graveyard") or []) + gy
     cands = [c for c in cands if not c.get("graveyard_return")]
+    try:
+        from . import owner_prefs as prefs
+        from .storage import load_user_config_dict
+    except ImportError:  # pragma: no cover
+        import owner_prefs as prefs
+        from storage import load_user_config_dict
+    scope = prefs.cleanup_scope(load_user_config_dict(root, user_key=user_key))
+    # Inactive mutuals stay in the list so their own exclusion reason still applies. Scope drops
+    # out-of-scope removal candidates (inactive-only, under "only the worst") before numbering.
+    scoped = []
+    for c in cands:
+        if c.get("inactive_mutual") or prefs.in_removal_scope(c, scope):
+            scoped.append(c)
+        else:
+            c = dict(c)
+            c["removal_card_eligible"] = False
+            c["label"] = c.get("label") or "KEEP"
+            c["_out_of_scope"] = True
+    cands = [c for c in scoped if not c.get("_out_of_scope")]
     return build_cards([dict(c, handle=c.get("handle") or c.get("username")) for c in cands], snapshot_dir=d,
                        batch_id=batch_id, first_sheet_row=first_sheet_row, **kw)

@@ -39,7 +39,7 @@ def test_really_negative_is_flagged(name, desc):
     assert T(name, desc)["tone"] == ls.NEGATIVE
 
 
-@pytest.mark.parametrize("name,desc", [("Bots", ""), ("Fake accounts?", ""), ("Anti-spam researchers", "spam research"),
+@pytest.mark.parametrize("name,desc", [("Fake accounts?", ""), ("Anti-spam researchers", "spam research"),
                                        ("Bot builders", "")])
 def test_ambiguous_is_review_not_flagged(name, desc):
     t = T(name, desc)
@@ -101,11 +101,11 @@ def test_links_message_renders_link_handle_members_mutual(root):
 
 
 def test_watch_state_persists_and_rechecks(root):
-    ls.build_snapshot(UK, root, records=[{"list_id": "1", "name": "Bots"}, {"list_id": "2", "name": "Rust"}],
+    ls.build_snapshot(UK, root, records=[{"list_id": "1", "name": "Fake accounts?"}, {"list_id": "2", "name": "Rust"}],
                       when="2026-10-01T09:00:00-07:00")
     w = json.loads((st.user_data_root(UK, root) / "lists_watch.json").read_text())
     assert list(w) == ["1"]
-    s2 = ls.build_snapshot(UK, root, records=[{"list_id": "1", "name": "Bots", "description": "spam bot ring"}],
+    s2 = ls.build_snapshot(UK, root, records=[{"list_id": "1", "name": "Fake accounts?", "description": "spam bot ring"}],
                            when="2026-10-02T09:00:00-07:00")
     assert s2["rechecks"][0]["was"] == ls.REVIEW and s2["rechecks"][0]["now"] == ls.NEGATIVE
 

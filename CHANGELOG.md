@@ -1,5 +1,15 @@
 # Changelog
 
+## v3.5.26
+- **Robust removals.** Removals stay one at a time, about 10 seconds apart. The click is the profile overflow menu (accessible name "More" or data-testid `userActions`), never the X Money, pay, or tip button. The opened menu must contain "Remove this follower". A pay, security-key, or passkey prompt is cancelled and the run stops. "Follows you" is confirmed before the click and must be gone after a reload; one retry, then the account is PENDING (awaiting retry) rather than removed. "Something went wrong", a warning, or a rate limit stops the run for the day. Suspended, missing, not-following, and content-warning profiles are skipped.
+- **Visual verified check.** Verified status in the browser is the blue checkmark only (`icon-verified`, or the svg aria-label next to the display name). The word "Verified" in page text, URLs, bios, or links does not count, and there is no paid X API call. If the badge can't be read, that account is skipped and the run continues. Nightly and removal reports include one line.
+- **Hostile list names.** Lists named with insults or slurs, including obfuscated forms, are NEGATIVE, and those lists are sorted first on the cards.
+- **Opt-in auto-removal.** Off unless the owner turns it on at setup or the monthly check-in. When on, only high-confidence bots are removed without a card, within the daily cap, after protections are rechecked, and the run reports who was removed. Uncertain accounts still get review cards. Switches are logged and apply to future runs only.
+- **Scope and cadence.** Everything suspicious is the default (bot-like, spam, impersonators, and inactive followers the owner doesn't follow back). Only the worst ones is opt-in: scams, impersonators, spam sellers, crypto pushers, and inactive accounts (no posts in 90+ days, or the owner's inactivity threshold). Generic bot-like accounts that aren't one of those stay off the cards. Accounts the owner follows, verified accounts, Always Keep, and inactive mutuals are never flagged in either scope. CSV backup is weekly or monthly. List check is nightly or weekly. Daily scan is on, or off for on-demand cleanups. Saved per owner, and applied to future runs only.
+- **Script is not a flag.** Arabic or any other non-Latin script in a name or bio is never a flag on its own.
+- **Installed version.** The memory fact follows the package VERSION file. This release is v3.5.26 (the old label said v3.5.24).
+- Package fingerprint for `code/` (`python3 tools/verify_package.py <fp>`): `19f8ad6eea9d576cc3ef705c654f0ce1a1f4eeeb935dc62b3bcfdb109ca78034`
+
 ## v3.5.25
 Fixes from the 2026-W47 Hive Mind report:
 - **Select all on review cards works.** The "Mark all 5 for termination" choice now selects every account on the card however the answer arrives (the `mark_all` value as plain text, the label, a JSON list, or a list). Before, the plain-text value was recorded as no selection. Same fix for the Graveyard returns, accounts-in-review, and inactive-mutuals cards. "Mark all except 3" still works.

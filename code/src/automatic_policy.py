@@ -53,7 +53,7 @@ INDIVIDUAL_PICK_POLICY_STATUS = "resolved by owner 2026-10-16 ~4:06 PM PT: every
 
 # Signals that are context/evidence notes, not independent bot evidence.
 _NON_EVIDENCE_PREFIXES = ("unverified", "you follow", "account based in", "activity stats are sample",
-                          "cleared stage 1", "30-day activity: not available", "verified")
+                          "cleared stage 1", "30-day activity: not available", "verified", "non-latin")
 _INACTIVITY_WORDS = ("inactive", "no posts in last", "dormant", "zero posts")
 
 

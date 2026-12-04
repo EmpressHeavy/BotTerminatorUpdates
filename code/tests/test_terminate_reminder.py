@@ -370,7 +370,7 @@ def test_monthly_card_shows_it_with_both_reminders_kept_apart(root):
     assert "front-door reminder, which is ON" in tr.status_line(c)
     assert "reminders" in on["buttons"][4] and len(on["buttons"]) <= mc.MAX_OPTIONS
     with_cleanup = mc.build({"last_purge_date": "2026-01-01"}, lists_enabled=True, cfg=cfg(root))
-    assert len(with_cleanup["buttons"]) <= 6 and len(with_cleanup["extra_companion_lines"]) == 5  # v3.3.0 memory backup line; v3.5.0 records backup line
+    assert len(with_cleanup["buttons"]) <= 6 and len(with_cleanup["extra_companion_lines"]) == 6  # v3.5.26 scope/cadence/auto line
 
 
 def test_book_template_routines_mention_it(root):

@@ -188,6 +188,32 @@ MISMATCH_WEIGHT = 1  # based-in vs connected-via store country: moderate, never 
 USERNAME_CHANGES_SIGNAL = 3  # this many username changes or more is a signal (+1)
 USERNAME_CHANGES_STRONG = 6  # +2 from here
 ID_VERIFIED_KEEP_WEIGHT = 3  # ID verified: strong keep (cancels this much and never bot-like)
+# v3.5.26: Arabic or any other non-Latin script is never a flag by itself.
+SCRIPT_NOTE = "Non-Latin script in the name or bio (not a flag on its own)"
+
+
+def _latin_letter(ch: str) -> bool:
+    o = ord(ch)
+    if "A" <= ch <= "Z" or "a" <= ch <= "z":
+        return True
+    return (0x00C0 <= o <= 0x024F or 0x1E00 <= o <= 0x1EFF or 0x2C60 <= o <= 0x2C7F
+            or 0xA720 <= o <= 0xA7FF or 0xAB30 <= o <= 0xAB6F)
+
+
+def has_non_latin_script(*parts: Any) -> bool:
+    """True when a name or bio uses Arabic, Cyrillic, CJK, or any other non-Latin letters."""
+    for text in parts:
+        for ch in str(text or ""):
+            if ch.isalpha() and not _latin_letter(ch):
+                return True
+    return False
+
+
+def _note_script(c: "Candidate", signals: list[str], *, contributing: bool) -> None:
+    """Record the script only alongside real bot/spam signals. It never adds score on its own."""
+    if contributing and has_non_latin_script(getattr(c, "name", ""), getattr(c, "bio", "")):
+        if SCRIPT_NOTE not in signals:
+            signals.append(SCRIPT_NOTE)
 
 @dataclass
 class Candidate:
@@ -463,6 +489,8 @@ def stage1_screen(
             + ", ".join(field_status["missing_fields"])
         )
 
+    _note_script(c, signals, contributing=suspicion > 0)
+
     # Normal-looking with enough cheap fields → KEEP without Stage 2
     if suspicion == 0 and not insufficient_stage1_fields and not dormancy_escalate:
         return {
@@ -591,6 +619,8 @@ def stage2_classify(
         bot_like = False  # a mismatch alone is never enough: at most REVIEW
     if id_verified:
         bot_like = False
+
+    _note_script(c, signals, contributing=bot_score > 0)
 
     if bot_like and inactive:
         label: FinalLabel = "BOT-LIKE + INACTIVE / REMOVE CANDIDATE"

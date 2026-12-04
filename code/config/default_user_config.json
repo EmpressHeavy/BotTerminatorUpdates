@@ -84,7 +84,7 @@
     "_note": "Opt-in (v3.5.26, default OFF). When on, only high-confidence bots are removed without a card, within the daily cap, after protections are rechecked. Uncertain accounts still go to review cards. Switches are logged and apply to future runs only."
   },
   "cleanup_scope": "everything_suspicious",
-  "cleanup_scope_note": "everything_suspicious (default): bot-like, spam, impersonators, and inactive followers the owner does not follow back. only_the_worst: scams, impersonators, spam sellers, crypto pushers; inactive followers stay.",
+  "cleanup_scope_note": "everything_suspicious (default): bot-like, spam, impersonators, and inactive followers the owner does not follow back. only_the_worst: scams, impersonators, spam sellers, crypto pushers, and inactive accounts (no posts in 90+ days, or the owner's inactivity threshold). Protections come first in both scopes: accounts the owner follows, verified, Always Keep, and inactive mutuals are never flagged.",
   "cadence": {
     "csv_backup": "weekly",
     "list_check": "nightly",

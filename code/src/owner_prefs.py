@@ -21,12 +21,15 @@ SCOPE_LABELS = {
 }
 SCOPE_DETAILS = {
     EVERYTHING: "bot-like, spam, impersonators, and inactive followers you don't follow back",
-    WORST: "scams, impersonators, spam sellers, and crypto pushers; inactive followers stay",
+    WORST: "scams, impersonators, spam sellers, crypto pushers, and inactive accounts (no posts in 90+ days)",
 }
 CSV_WEEKLY, CSV_MONTHLY = "weekly", "monthly"
 LIST_NIGHTLY, LIST_WEEKLY = "nightly", "weekly"
 SCAN_ON, SCAN_OFF = "on", "off"
-# Words that mark "the worst" (scams, impersonators, spam sellers, crypto). Inactivity alone is not one of them.
+DEFAULT_INACTIVITY_DAYS = 90
+# Words that mark "the worst" (scams, impersonators, spam sellers, crypto). Generic bot-like accounts
+# without one of these stay off the cards under "Only the worst ones". Inactive accounts (no posts for
+# the owner's inactivity threshold, default 90 days) are flagged separately in in_removal_scope.
 _WORST_MARKERS = ("scam", "impersonat", "crypto", "forex", "spam", "seller", "giveaway", "phishing", "pusher")
 
 AUTO_QUESTION = ("Auto-removal removes only high-confidence bots without a card, within your daily cap, "
@@ -34,7 +37,7 @@ AUTO_QUESTION = ("Auto-removal removes only high-confidence bots without a card,
                  "Turn it on? (yes/no; default: no)")
 SCOPE_QUESTION = ("What should I clean up? Everything suspicious (default: bot-like, spam, impersonators, "
                   "and inactive followers you don't follow back) or Only the worst ones "
-                  "(scams, impersonators, spam sellers, crypto pushers; inactive stay)?")
+                  "(scams, impersonators, spam sellers, crypto pushers, and inactive accounts with no posts in 90+ days)?")
 CSV_QUESTION = "How often should I save the CSV backup? Weekly (default) or monthly?"
 LIST_CADENCE_QUESTION = "How often should I check lists you're on? Nightly (default) or weekly?"
 DAILY_SCAN_QUESTION = ("Should I run the daily scan on a schedule? (yes/no; default: yes; "
@@ -85,17 +88,47 @@ def csv_backup_every_days(cfg: dict | None) -> int:
     return 7 if cadence(cfg)["csv_backup"] == CSV_WEEKLY else 30
 
 
-def in_removal_scope(account: dict, scope: str | None = None) -> bool:
-    """Default scope keeps inactive followers the owner doesn't follow back.
+def inactivity_threshold(cfg: dict | None) -> int:
+    """The owner's inactivity threshold in days (protection.inactivity_days_threshold, default 90)."""
+    raw = ((cfg or {}).get("protection") or {}).get("inactivity_days_threshold")
+    try:
+        days = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_INACTIVITY_DAYS
+    return days if days > 0 else DEFAULT_INACTIVITY_DAYS
 
-    'Only the worst ones' keeps those inactive accounts, and keeps generic bot-like accounts
-    that are not a scam, impersonator, spam seller, or crypto pusher.
+
+def _inactive_for_scope(account: dict, threshold: int) -> bool:
+    """True only for a non-followed, unverified, not-kept account with no posts for >= threshold days.
+
+    Protections come first: accounts the owner follows (which includes inactive mutuals),
+    verified accounts, Always Keep, and inactive mutuals are never flagged on inactivity.
+    """
+    a = account or {}
+    if a.get("i_follow") or a.get("followed_by_me") or a.get("inactive_mutual") or a.get("always_keep"):
+        return False
+    if a.get("verified") or str(a.get("verified_type") or "none").lower() not in ("none", "", "false"):
+        return False
+    label = str(a.get("label") or "").upper()
+    if label.startswith("INACTIVE") or "+ INACTIVE" in label:
+        return True
+    days = a.get("days_inactive")
+    if isinstance(days, bool) or not isinstance(days, (int, float)):
+        return False
+    return days >= threshold
+
+
+def in_removal_scope(account: dict, scope: str | None = None, inactivity_days: int | None = None) -> bool:
+    """Default scope (Everything suspicious) includes every candidate.
+
+    'Only the worst ones' includes scams, impersonators, spam sellers, crypto pushers, and inactive
+    accounts (no posts for the inactivity threshold, default 90 days) the owner doesn't follow back.
+    Generic bot-like accounts that are none of those stay off the cards. Protections still win.
     """
     if (scope or EVERYTHING) != WORST:
         return True
-    label = str((account or {}).get("label") or "").upper()
-    if label.startswith("INACTIVE") and "BOT-LIKE" not in label:
-        return False
+    if _inactive_for_scope(account, inactivity_days or DEFAULT_INACTIVITY_DAYS):
+        return True
     blob = " ".join(str(s) for s in ((account or {}).get("signals") or []))
     blob += " " + " ".join(str((account or {}).get(k) or "") for k in ("bio", "name", "reason"))
     return any(m in blob.lower() for m in _WORST_MARKERS)
@@ -121,7 +154,7 @@ def scope_card(cfg: dict | None = None) -> dict:
     return _card(
         f"What should I clean up? Right now: {current}. "
         "Everything suspicious includes bot-like accounts, spam, impersonators, and inactive followers you don't follow back. "
-        "Only the worst ones is scams, impersonators, spam sellers, and crypto pushers, and it keeps inactive followers.",
+        "Only the worst ones is scams, impersonators, spam sellers, crypto pushers, and inactive accounts with no posts in 90+ days.",
         [(SCOPE_LABELS[EVERYTHING], EVERYTHING), (SCOPE_LABELS[WORST], WORST)])
 
 

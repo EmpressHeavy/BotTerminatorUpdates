@@ -70,11 +70,11 @@ def protection_block(account: dict, *, user_key: str, root=None, always_keep=(),
 
 
 def partition(accounts: list[dict], *, user_key: str, root=None, scope: str | None = None,
-              always_keep=(), keepers=(), protected_handles=()) -> tuple[list[dict], list[dict]]:
+              always_keep=(), keepers=(), protected_handles=(), inactivity_days: int | None = None) -> tuple[list[dict], list[dict]]:
     """High-confidence removable accounts, and everyone else (still a review card)."""
     auto, review = [], []
     for account in accounts or []:
-        if not prefs.in_removal_scope(account, scope):
+        if not prefs.in_removal_scope(account, scope, inactivity_days):
             review.append(account)
             continue
         if not is_high_confidence(account):
@@ -126,7 +126,7 @@ def run_auto_removals(user_key: str, snapshot_id: str, adapter, accounts: list[d
                 "report": "Auto-removal is off. Nothing was removed without a card."}
     always_keep = st.load_always_keep(root, user_key=user_key)
     auto, review = partition(accounts, user_key=user_key, root=root, scope=prefs.cleanup_scope(cfg),
-                             always_keep=always_keep, protected_handles=cfg.get("protected_handles") or [])
+                             inactivity_days=prefs.inactivity_threshold(cfg), always_keep=always_keep, protected_handles=cfg.get("protected_handles") or [])
     if not auto:
         return {"ran": True, "removed": 0, "removed_handles": [],
                 "review": [a.get("handle") or a.get("username") for a in review],

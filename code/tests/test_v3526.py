@@ -151,7 +151,7 @@ def test_non_latin_script_is_not_a_flag_on_its_own():
     inactive = cl.classify(cl.Candidate(user_id="6", username="demo_quiet", name="محمد", followed_by_me=False, **quiet))
     assert inactive["label"].startswith("INACTIVE")
     assert prefs.in_removal_scope(inactive, prefs.EVERYTHING) is True
-    assert prefs.in_removal_scope(inactive, prefs.WORST) is False
+    assert prefs.in_removal_scope(inactive, prefs.WORST) is True  # inactive 90+ days is flagged under the narrow scope
     scam = {"label": "BOT-LIKE / REMOVE CANDIDATE", "signals": ["Possible impersonation of someone you follow"],
             "bio": "crypto giveaway"}
     assert prefs.in_removal_scope(scam, prefs.WORST) is True

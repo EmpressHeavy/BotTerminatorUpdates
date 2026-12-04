@@ -181,12 +181,15 @@ def build_cards_for_snapshot(user_key: str, snapshot_id: str, root=None, *, batc
     except ImportError:  # pragma: no cover
         import owner_prefs as prefs
         from storage import load_user_config_dict
-    scope = prefs.cleanup_scope(load_user_config_dict(root, user_key=user_key))
-    # Inactive mutuals stay in the list so their own exclusion reason still applies. Scope drops
-    # out-of-scope removal candidates (inactive-only, under "only the worst") before numbering.
+    ucfg = load_user_config_dict(root, user_key=user_key)
+    scope = prefs.cleanup_scope(ucfg)
+    inactive_days = prefs.inactivity_threshold(ucfg)
+    # Inactive mutuals stay in the list so their own exclusion reason still applies. Under "only the
+    # worst", scope drops generic bot-like accounts (not scam, impersonator, spam seller, crypto pusher,
+    # or inactive for the owner's threshold, default 90 days) before numbering.
     scoped = []
     for c in cands:
-        if c.get("inactive_mutual") or prefs.in_removal_scope(c, scope):
+        if c.get("inactive_mutual") or prefs.in_removal_scope(c, scope, inactive_days):
             scoped.append(c)
         else:
             c = dict(c)

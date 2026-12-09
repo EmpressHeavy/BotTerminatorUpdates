@@ -13,10 +13,12 @@ try:
     from .protections import apply_protections
     from .product_config import ProtectionPolicy
     from .stage1_data import stage1_field_status
+    from .churn import churn_signal
 except ImportError:  # pragma: no cover
     from protections import apply_protections
     from product_config import ProtectionPolicy
     from stage1_data import stage1_field_status
+    from churn import churn_signal
 
 
 Stage = Literal["protected", "stage1_keep", "stage2"]
@@ -246,6 +248,10 @@ class Candidate:
     days_inactive: int | None = None
     activity: ActivityFingerprint = field(default_factory=ActivityFingerprint)
     deep_inspected: bool = False
+    # v3.5.26 follow/unfollow churn: full leave-and-return cycles seen in the owner's saved scans.
+    # int = cycles counted, "Not available" = not enough usable history, None = not computed.
+    churn_cycles: int | str | None = None
+    churn_events: list[dict[str, Any]] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -423,6 +429,15 @@ def stage1_screen(
         if _src == "not_available"
         else f"You follow: {'Yes' if c.followed_by_me else 'No'} (source: {_src})"
     )
+
+    # v3.5.26: follow/unfollow churn is evidence, never proof. One cycle +1, two or more +2, so on its own it
+    # reaches REVIEW at most (bot-like needs 3). Protections already ran above; missing history stays "Not available".
+    churn = c.churn_cycles
+    if isinstance(churn, int) and not isinstance(churn, bool) and churn > 0:
+        suspicion += 2 if churn >= 2 else 1
+        signals.append(churn_signal(churn))
+    elif churn == "Not available":
+        signals.append(churn_signal(churn))
 
     ratio = _ratio(c.followers_count, c.following_count)
     if ratio is not None and c.following_count and c.following_count >= 1500 and ratio < 0.05:

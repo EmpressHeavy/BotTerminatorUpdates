@@ -21,7 +21,7 @@ SCOPE_LABELS = {
 }
 SCOPE_DETAILS = {
     EVERYTHING: "bot-like, spam, impersonators, and inactive followers you don't follow back",
-    WORST: "scams, impersonators, spam sellers, crypto pushers, and inactive accounts (no posts in 90+ days)",
+    WORST: "scams, impersonators, spam sellers, crypto pushers, inactive accounts (no posts in 90+ days), and repeat follow/unfollow churners (2+ cycles)",
 }
 CSV_WEEKLY, CSV_MONTHLY = "weekly", "monthly"
 LIST_NIGHTLY, LIST_WEEKLY = "nightly", "weekly"
@@ -37,7 +37,7 @@ AUTO_QUESTION = ("Auto-removal removes only high-confidence bots without a card,
                  "Turn it on? (yes/no; default: no)")
 SCOPE_QUESTION = ("What should I clean up? Everything suspicious (default: bot-like, spam, impersonators, "
                   "and inactive followers you don't follow back) or Only the worst ones "
-                  "(scams, impersonators, spam sellers, crypto pushers, and inactive accounts with no posts in 90+ days)?")
+                  "(scams, impersonators, spam sellers, crypto pushers, inactive accounts with no posts in 90+ days, and repeat follow/unfollow churners)?")
 CSV_QUESTION = "How often should I save the CSV backup? Weekly (default) or monthly?"
 LIST_CADENCE_QUESTION = "How often should I check lists you're on? Nightly (default) or weekly?"
 DAILY_SCAN_QUESTION = ("Should I run the daily scan on a schedule? (yes/no; default: yes; "
@@ -98,16 +98,23 @@ def inactivity_threshold(cfg: dict | None) -> int:
     return days if days > 0 else DEFAULT_INACTIVITY_DAYS
 
 
+def _protected_for_scope(account: dict) -> bool:
+    """Owner follows them (this includes inactive mutuals), verified, or Always Keep: never flagged on
+    inactivity or churn alone."""
+    a = account or {}
+    if a.get("i_follow") or a.get("followed_by_me") or a.get("inactive_mutual") or a.get("always_keep"):
+        return True
+    return bool(a.get("verified") or str(a.get("verified_type") or "none").lower() not in ("none", "", "false"))
+
+
 def _inactive_for_scope(account: dict, threshold: int) -> bool:
     """True only for a non-followed, unverified, not-kept account with no posts for >= threshold days.
 
-    Protections come first: accounts the owner follows (which includes inactive mutuals),
-    verified accounts, Always Keep, and inactive mutuals are never flagged on inactivity.
+    Protections come first: accounts the owner follows, verified accounts, Always Keep, and
+    inactive mutuals are never flagged on inactivity.
     """
     a = account or {}
-    if a.get("i_follow") or a.get("followed_by_me") or a.get("inactive_mutual") or a.get("always_keep"):
-        return False
-    if a.get("verified") or str(a.get("verified_type") or "none").lower() not in ("none", "", "false"):
+    if _protected_for_scope(a):
         return False
     label = str(a.get("label") or "").upper()
     if label.startswith("INACTIVE") or "+ INACTIVE" in label:
@@ -118,16 +125,32 @@ def _inactive_for_scope(account: dict, threshold: int) -> bool:
     return days >= threshold
 
 
+CHURN_STRONG_CYCLES = 2
+
+
+def _churn_for_scope(account: dict) -> bool:
+    """Only the worst ones includes follow/unfollow churners with 2+ full cycles. One cycle alone is not enough,
+    and "Not available" is never counted. Protections come first."""
+    a = account or {}
+    if _protected_for_scope(a):
+        return False
+    cycles = a.get("churn_cycles")
+    return isinstance(cycles, int) and not isinstance(cycles, bool) and cycles >= CHURN_STRONG_CYCLES
+
+
 def in_removal_scope(account: dict, scope: str | None = None, inactivity_days: int | None = None) -> bool:
     """Default scope (Everything suspicious) includes every candidate.
 
-    'Only the worst ones' includes scams, impersonators, spam sellers, crypto pushers, and inactive
-    accounts (no posts for the inactivity threshold, default 90 days) the owner doesn't follow back.
+    'Only the worst ones' includes scams, impersonators, spam sellers, crypto pushers, inactive
+    accounts (no posts for the inactivity threshold, default 90 days) the owner doesn't follow back, and
+    follow/unfollow churners with 2+ leave-and-return cycles (one cycle alone is not enough).
     Generic bot-like accounts that are none of those stay off the cards. Protections still win.
     """
     if (scope or EVERYTHING) != WORST:
         return True
     if _inactive_for_scope(account, inactivity_days or DEFAULT_INACTIVITY_DAYS):
+        return True
+    if _churn_for_scope(account):
         return True
     blob = " ".join(str(s) for s in ((account or {}).get("signals") or []))
     blob += " " + " ".join(str((account or {}).get(k) or "") for k in ("bio", "name", "reason"))
@@ -154,7 +177,7 @@ def scope_card(cfg: dict | None = None) -> dict:
     return _card(
         f"What should I clean up? Right now: {current}. "
         "Everything suspicious includes bot-like accounts, spam, impersonators, and inactive followers you don't follow back. "
-        "Only the worst ones is scams, impersonators, spam sellers, crypto pushers, and inactive accounts with no posts in 90+ days.",
+        "Only the worst ones is scams, impersonators, spam sellers, crypto pushers, inactive accounts with no posts in 90+ days, and accounts that left and refollowed you 2+ times.",
         [(SCOPE_LABELS[EVERYTHING], EVERYTHING), (SCOPE_LABELS[WORST], WORST)])
 
 

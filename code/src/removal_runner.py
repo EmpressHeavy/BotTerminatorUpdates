@@ -18,8 +18,13 @@ This module never talks to X itself. It:
   7. removes only: this path calls lookup() and remove() and nothing else (no block, unfollow, mute, DM or post).
      Graveyard returns are excluded here; they are blocked, with the owner's authorization, only via
      graveyard_returns.run_blocks (which in turn never calls remove());
-  6b. confirms each removal on X (lookup() again: the account no longer follows the owner) BEFORE logging it as
-     REMOVED; an unconfirmed removal is logged REMOVAL_NOT_CONFIRMED and the run stops;
+  6b. confirms "Follows you" before the click. After the click, reloads and checks that "Follows you" is gone
+     BEFORE logging REMOVED. If it is still there, retries that one account once. If it still sticks, logs
+     REMOVAL_PENDING (awaiting_retry) and does not log REMOVED, then continues with the next account.
+     The click goes through the overflow menu (accessible name "More" / data-testid userActions), never the
+     X Money, pay, or tip control. A pay, security-key, or passkey prompt is cancelled and stops the run.
+     "Something went wrong" on a profile load, or an account-level warning or rate limit, stops the run for the day.
+     Suspended, missing, not-following, and content-warning profiles are skipped;
   8. appends every result to the user's hash-chained history.jsonl and a graveyard record, and prints a summary.
 There is no practice mode: a run against a real adapter is a real run.
 
@@ -66,8 +71,10 @@ STOP_STATUSES = ("REMOVAL_STOPPED", "BLOCK_STOPPED", "LIST_STOPPED")  # a lockin
 COUNTED_ACTIONS = ("REMOVED", "BLOCKED", "LIST_SOFT_BLOCKED", "LIST_OWNER_BLOCKED", "LIST_UNBLOCK_FAILED",
                    "LIST_SOFTBLOCK_NOT_CONFIRMED")
 AUTHORIZED_PREFIXES = ("SELECT_ALL_OWNER_YES", "SELECTED_OWNER_YES", "MANUAL_CONFIRMED_OWNER_YES",
-                       "MUTUAL_REMOVE_OWNER_YES")
-SELECTION_STATUSES = ("CHAT_SELECTION", "MANUAL_CONFIRMATION", "REVIEW_FOLLOWUP", "INACTIVE_MUTUAL_SELECTION")
+                       "MUTUAL_REMOVE_OWNER_YES", "AUTO_REMOVAL_OWNER_OPT_IN")
+SELECTION_STATUSES = ("CHAT_SELECTION", "MANUAL_CONFIRMATION", "REVIEW_FOLLOWUP", "INACTIVE_MUTUAL_SELECTION",
+                      "AUTO_REMOVAL_SELECTION")
+DAY_STOP_REASONS = ("warning", "rate limit", "something went wrong", "pay prompt")
 
 
 @dataclass
@@ -154,7 +161,9 @@ def authorized_accounts(hist: list[dict], snapshot_id: str) -> list[dict]:
             if key and key not in seen:
                 seen.add(key)
                 out.append(dict(a, authorized_by=e.get("entry_id"),
-                                inactive_mutual_ok=e.get("status") == "INACTIVE_MUTUAL_SELECTION"))
+                                inactive_mutual_ok=e.get("status") == "INACTIVE_MUTUAL_SELECTION",
+                                auto_removal=bool(a.get("auto_removal"))
+                                or str(e.get("authorization") or "").startswith("AUTO_REMOVAL_OWNER_OPT_IN")))
     return out
 
 
@@ -250,6 +259,85 @@ def _graveyard(user_key: str, root, rec: dict) -> None:
     st._mirror(lambda r: r.record_graveyard_event, user_key, rec, root=root)  # v3.5.0 write-through
 
 
+def _flow():
+    try:
+        from . import removal_flow as flow
+    except ImportError:  # pragma: no cover
+        import removal_flow as flow
+    return flow
+
+
+def _visual():
+    try:
+        from . import visual_verified as vv
+    except ImportError:  # pragma: no cover
+        import visual_verified as vv
+    return vv
+
+
+def _prefs():
+    try:
+        from . import owner_prefs as prefs
+    except ImportError:  # pragma: no cover
+        import owner_prefs as prefs
+    return prefs
+
+
+def _interpret_lookup(fresh: dict | None) -> dict:
+    """Apply a visual badge read when the lookup carried one. Text and URLs are not a badge."""
+    fresh = dict(fresh or {})
+    visual_keys = ("elements", "badge", "badge_state", "name_row_seen", "visual_profile")
+    if not any(k in fresh for k in visual_keys):
+        return fresh
+    profile = fresh.get("visual_profile") if isinstance(fresh.get("visual_profile"), dict) else fresh
+    state = _visual().badge_state(profile)
+    fresh["badge_state"] = state
+    if state == _visual().VERIFIED:
+        fresh["verified"] = True
+        if str(fresh.get("verified_type") or "none").lower() in ("", "none", "false", "unknown"):
+            fresh["verified_type"] = "blue"
+    elif state == _visual().NOT_VERIFIED:
+        fresh["verified"] = False
+        fresh["verified_type"] = "none"
+    else:
+        fresh.pop("verified", None)
+        fresh.pop("verified_type", None)
+    return fresh
+
+
+def _count_badge(counts: dict, fresh: dict) -> None:
+    state = fresh.get("badge_state")
+    if state not in (_visual().VERIFIED, _visual().NOT_VERIFIED, _visual().UNKNOWN):
+        return
+    counts["reads"] += 1
+    if state == _visual().VERIFIED:
+        counts["verified"] += 1
+    elif state == _visual().NOT_VERIFIED:
+        counts["not_verified"] += 1
+    else:
+        counts["unknown"] += 1
+
+
+def _removal_stop(res) -> str | None:
+    """Map an adapter result to a stop reason. None means the click itself reported ok."""
+    flow = _flow()
+    status = getattr(res, "status", ERROR)
+    msg = getattr(res, "message", "") or ""
+    if flow.is_pay_prompt(status, msg):
+        return "pay prompt"
+    if flow.PAGE_STOP_TEXT in msg.lower() or status in {"something_went_wrong"}:
+        return "something went wrong"
+    if status == WARNING:
+        return "warning"
+    if status == RATE_LIMITED:
+        return "rate limit"
+    if status == "menu_missing":
+        return "menu"
+    if status != OK:
+        return "error"
+    return None
+
+
 def run_removals(user_key: str, snapshot_id: str, adapter: RemovalAdapter, *, root=None,
                  now_fn: Callable[[], dt.datetime] | None = None, sleep: Callable[[float], None] = time.sleep,
                  start_followers: int | None = None, out=sys.stdout) -> dict[str, Any]:
@@ -277,6 +365,9 @@ def _run_removals(user_key: str, snapshot_id: str, adapter: RemovalAdapter, *, r
         raise RefusedError(f"removals are paused for today after an X {lock.get('reason')}; "
                            "resume tomorrow with a new authorized run")
     accounts = authorized_accounts(hist, snapshot_id)
+    # A switch to auto-removal off drops those authorizations. Card selections are unchanged.
+    if not _prefs().auto_removal_enabled(cfg):
+        accounts = [a for a in accounts if not a.get("auto_removal")]
     if not accounts:
         raise RefusedError("no recorded, authorized selection for this snapshot; nothing to remove")
     done = _already_removed(hist)
@@ -293,23 +384,53 @@ def _run_removals(user_key: str, snapshot_id: str, adapter: RemovalAdapter, *, r
     always_keep = st.load_always_keep(root, user_key=user_key)
     keepers = keepers_from_history(hist)
     protected_handles = cfg.get("protected_handles") or []
-    removed, skipped, errors = [], [], []
+    flow = _flow()
+    removed, skipped, errors, pending = [], [], [], []
+    badge_counts = {"verified": 0, "not_verified": 0, "unknown": 0, "reads": 0}
     stopped = None
-    first = True
+    acted = False  # removals are strictly one at a time; the gap is only between clicks
+
+    def _pace():
+        nonlocal acted
+        if acted:
+            sleep(PACING_SECONDS)
+        acted = True
+
+    def _stop(a, key, reason, message, *, locks):
+        _append(user_key, root, {"status": "REMOVAL_STOPPED", "at": now_fn().isoformat(), "snapshot_id": snapshot_id,
+                                 "account_key": key, "handle": a.get("handle"), "reason": reason, "message": message,
+                                 "locks_day": locks, "action": "NONE (stopped)"})
+
     for a in accounts:
         if used >= cap:
             stopped = {"reason": "daily cap", "message": f"{cap} removals today"}
             break
-        fresh = adapter.lookup(dict(a)) or {}
+        fresh = _interpret_lookup(adapter.lookup(dict(a)) or {})
+        _count_badge(badge_counts, fresh)
+        key = st_key(a)
+        page = flow.page_stop_reason(fresh)
+        if page:
+            stopped = {"reason": page, "message": fresh.get("page_notice") or fresh.get("page_error") or page}
+            _stop(a, key, page, stopped["message"], locks=True)
+            break
+        skip_state = flow.profile_skip_reason(fresh)
+        if skip_state:
+            reason = f"skipped profile ({skip_state})"
+            skipped.append({"handle": a.get("handle"), "reason": reason})
+            _append(user_key, root, {"status": "REMOVAL_SKIPPED_PROFILE", "at": now_fn().isoformat(),
+                                     "snapshot_id": snapshot_id, "account_key": key, "handle": a.get("handle"),
+                                     "reason": reason, "profile_state": skip_state, "action": "NONE"})
+            continue
         why = execution_protection_reason(fresh, always_keep=always_keep, protected_handles=protected_handles,
                                           recorded=a, keepers=keepers, require_interaction=True,
                                           waive_follow=bool(a.get("inactive_mutual_ok")))
-        key = st_key(a)
-        if not why and fresh.get("follows_me") is False:
+        if not why and fresh.get("follows_me") is not True:
+            reason = ("no longer follows you (checked on X)" if fresh.get("follows_me") is False
+                      else "Follows you not confirmed")
+            skipped.append({"handle": a.get("handle"), "reason": reason})
             _append(user_key, root, {"status": "REMOVAL_SKIPPED_NOT_FOLLOWING", "at": now_fn().isoformat(),
                                      "snapshot_id": snapshot_id, "account_key": key, "handle": a.get("handle"),
-                                     "reason": "no longer follows you (checked on X)", "action": "NONE"})
-            skipped.append({"handle": a.get("handle"), "reason": "no longer follows you"})
+                                     "reason": reason, "action": "NONE"})
             continue
         if why:
             skipped.append({"handle": a.get("handle"), "reason": why})
@@ -317,25 +438,49 @@ def _run_removals(user_key: str, snapshot_id: str, adapter: RemovalAdapter, *, r
                                      "snapshot_id": snapshot_id, "account_key": key, "handle": a.get("handle"),
                                      "reason": why, "action": "NONE"})
             continue
-        if not first:
-            sleep(PACING_SECONDS)
-        first = False
-        res = adapter.remove(dict(a))
-        at = now_fn().isoformat()
-        status = getattr(res, "status", ERROR)
-        msg = getattr(res, "message", "")
-        if status == OK:
-            # Confirm on X before logging: the account must no longer follow the owner.
-            check = adapter.lookup(dict(a)) or {}
-            if check.get("follows_me") is not False:
-                stopped = {"reason": "not confirmed",
-                           "message": "X still shows this account following you" if check.get("follows_me")
-                           else "could not confirm on X that the account no longer follows you"}
-                _append(user_key, root, {"status": "REMOVAL_NOT_CONFIRMED", "at": at, "snapshot_id": snapshot_id,
-                                         "account_key": key, "handle": a.get("handle"), "reason": stopped["message"],
-                                         "locks_day": False, "action": "NONE (stopped; check on X)"})
-                errors.append({"handle": a.get("handle"), "message": stopped["message"]})
+        plan = flow.removal_click_plan(a)
+        outcome, msg = None, ""
+        for _attempt in (1, 2):
+            _pace()
+            res = adapter.remove(dict(a, click_plan=plan))
+            msg = getattr(res, "message", "") or ""
+            kind = _removal_stop(res)
+            if kind == "menu":
+                outcome = "menu"
                 break
+            if kind:
+                locks = kind in DAY_STOP_REASONS
+                stopped = {"reason": kind, "message": msg}
+                _stop(a, key, kind, msg, locks=locks)
+                if not locks:
+                    errors.append({"handle": a.get("handle"), "message": msg})
+                outcome = "stopped"
+                break
+            check = _interpret_lookup(adapter.lookup(dict(a)) or {})
+            _count_badge(badge_counts, check)
+            page = flow.page_stop_reason(check)
+            if page:
+                stopped = {"reason": page, "message": check.get("page_notice") or check.get("page_error") or page}
+                _stop(a, key, page, stopped["message"], locks=True)
+                outcome = "stopped"
+                break
+            if check.get("follows_me") is False:
+                outcome = "removed"
+                break
+            if _attempt == 1:
+                continue
+            outcome = "pending"
+        if outcome == "stopped":
+            break
+        if outcome == "menu":
+            skipped.append({"handle": a.get("handle"), "reason": "menu did not contain Remove this follower"})
+            _append(user_key, root, {"status": "REMOVAL_SKIPPED_MENU", "at": now_fn().isoformat(),
+                                     "snapshot_id": snapshot_id, "account_key": key, "handle": a.get("handle"),
+                                     "reason": "opened menu did not contain Remove this follower; nothing clicked",
+                                     "action": "NONE"})
+            continue
+        at = now_fn().isoformat()
+        if outcome == "removed":
             used += 1
             removed.append(a.get("handle"))
             _append(user_key, root, {"status": "REMOVED", "at": at, "snapshot_id": snapshot_id, "account_key": key,
@@ -346,26 +491,27 @@ def _run_removals(user_key: str, snapshot_id: str, adapter: RemovalAdapter, *, r
                                         "x_user_id": a.get("x_user_id") or a.get("user_id"),
                                         "snapshot_id": snapshot_id, "method": "remove follower"})
             continue
-        locks = status in (WARNING, RATE_LIMITED)
-        stopped = {"reason": "warning" if status == WARNING else "rate limit" if locks else "error", "message": msg}
-        _append(user_key, root, {"status": "REMOVAL_STOPPED", "at": at, "snapshot_id": snapshot_id,
-                                 "account_key": key, "handle": a.get("handle"), "reason": stopped["reason"],
-                                 "message": msg, "locks_day": locks, "action": "NONE (stopped)"})
-        if not locks:
-            errors.append({"handle": a.get("handle"), "message": msg})
-        break
+        pending.append(a.get("handle"))
+        _append(user_key, root, {"status": "REMOVAL_PENDING", "at": at, "snapshot_id": snapshot_id,
+                                 "account_key": key, "handle": a.get("handle"), "awaiting_retry": True,
+                                 "confirmed_on_x": False, "reason": "Follows you still present after one retry",
+                                 "action": "NONE (pending, awaiting_retry)"})
 
     st.apply_user_permissions(user_key, root)
+    verified_check = _visual().summary_line(badge_counts["verified"], badge_counts["not_verified"],
+                                            badge_counts["unknown"], reads=badge_counts["reads"])
     summary = {"user_key": user_key, "snapshot_id": snapshot_id, "start_followers": start_followers,
-               "removed": len(removed), "removed_handles": removed, "skipped_protected": len(skipped),
-               "skipped": skipped, "removals_today": used, "daily_cap": cap,
+               "removed": len(removed), "removed_handles": removed, "pending": pending,
+               "skipped_protected": len(skipped), "skipped": skipped, "removals_today": used, "daily_cap": cap,
                "stopped_reason": stopped["reason"] if stopped else None,
-               "stopped_message": stopped["message"] if stopped else None}
+               "stopped_message": stopped["message"] if stopped else None,
+               "verified_check": verified_check}
     lines = [f"Start follower count: {start_followers if start_followers is not None else 'Not available'}",
-             f"Removed: {len(removed)}", f"Skipped (protected): {len(skipped)}",
-             f"Removals today: {used}/{cap}",
-             f"Stopped: {stopped['reason'] + (' - ' + stopped['message'] if stopped['message'] else '') if stopped else 'no'}"]
-    if stopped and stopped["reason"] in ("warning", "rate limit"):
+             f"Removed: {len(removed)}", f"Pending (awaiting retry): {len(pending)}",
+             f"Skipped (protected): {len(skipped)}", f"Removals today: {used}/{cap}",
+             f"Stopped: {stopped['reason'] + (' - ' + stopped['message'] if stopped['message'] else '') if stopped else 'no'}",
+             verified_check]
+    if stopped and stopped["reason"] in DAY_STOP_REASONS:
         lines.append("No more removals today. Resume tomorrow with a new authorized run.")
     print("\n".join(lines), file=out)
     return summary
@@ -440,7 +586,7 @@ def main(argv=None) -> int:
     except (RefusedError, ValueError, ImportError, AttributeError) as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return 2
-    return 1 if s["stopped_reason"] in ("warning", "rate limit", "error") else 0
+    return 1 if s["stopped_reason"] in ("warning", "rate limit", "error", "something went wrong", "pay prompt") else 0
 
 
 if __name__ == "__main__":

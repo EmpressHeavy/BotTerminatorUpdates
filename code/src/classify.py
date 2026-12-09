@@ -13,10 +13,12 @@ try:
     from .protections import apply_protections
     from .product_config import ProtectionPolicy
     from .stage1_data import stage1_field_status
+    from .churn import churn_signal
 except ImportError:  # pragma: no cover
     from protections import apply_protections
     from product_config import ProtectionPolicy
     from stage1_data import stage1_field_status
+    from churn import churn_signal
 
 
 Stage = Literal["protected", "stage1_keep", "stage2"]
@@ -188,6 +190,32 @@ MISMATCH_WEIGHT = 1  # based-in vs connected-via store country: moderate, never 
 USERNAME_CHANGES_SIGNAL = 3  # this many username changes or more is a signal (+1)
 USERNAME_CHANGES_STRONG = 6  # +2 from here
 ID_VERIFIED_KEEP_WEIGHT = 3  # ID verified: strong keep (cancels this much and never bot-like)
+# v3.5.26: Arabic or any other non-Latin script is never a flag by itself.
+SCRIPT_NOTE = "Non-Latin script in the name or bio (not a flag on its own)"
+
+
+def _latin_letter(ch: str) -> bool:
+    o = ord(ch)
+    if "A" <= ch <= "Z" or "a" <= ch <= "z":
+        return True
+    return (0x00C0 <= o <= 0x024F or 0x1E00 <= o <= 0x1EFF or 0x2C60 <= o <= 0x2C7F
+            or 0xA720 <= o <= 0xA7FF or 0xAB30 <= o <= 0xAB6F)
+
+
+def has_non_latin_script(*parts: Any) -> bool:
+    """True when a name or bio uses Arabic, Cyrillic, CJK, or any other non-Latin letters."""
+    for text in parts:
+        for ch in str(text or ""):
+            if ch.isalpha() and not _latin_letter(ch):
+                return True
+    return False
+
+
+def _note_script(c: "Candidate", signals: list[str], *, contributing: bool) -> None:
+    """Record the script only alongside real bot/spam signals. It never adds score on its own."""
+    if contributing and has_non_latin_script(getattr(c, "name", ""), getattr(c, "bio", "")):
+        if SCRIPT_NOTE not in signals:
+            signals.append(SCRIPT_NOTE)
 
 @dataclass
 class Candidate:
@@ -220,6 +248,10 @@ class Candidate:
     days_inactive: int | None = None
     activity: ActivityFingerprint = field(default_factory=ActivityFingerprint)
     deep_inspected: bool = False
+    # v3.5.26 follow/unfollow churn: full leave-and-return cycles seen in the owner's saved scans.
+    # int = cycles counted, "Not available" = not enough usable history, None = not computed.
+    churn_cycles: int | str | None = None
+    churn_events: list[dict[str, Any]] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -398,6 +430,15 @@ def stage1_screen(
         else f"You follow: {'Yes' if c.followed_by_me else 'No'} (source: {_src})"
     )
 
+    # v3.5.26: follow/unfollow churn is evidence, never proof. One cycle +1, two or more +2, so on its own it
+    # reaches REVIEW at most (bot-like needs 3). Protections already ran above; missing history stays "Not available".
+    churn = c.churn_cycles
+    if isinstance(churn, int) and not isinstance(churn, bool) and churn > 0:
+        suspicion += 2 if churn >= 2 else 1
+        signals.append(churn_signal(churn))
+    elif churn == "Not available":
+        signals.append(churn_signal(churn))
+
     ratio = _ratio(c.followers_count, c.following_count)
     if ratio is not None and c.following_count and c.following_count >= 1500 and ratio < 0.05:
         suspicion += 2
@@ -462,6 +503,8 @@ def stage1_screen(
             "Insufficient Stage 1 fields — STAGE1_DEFER_MISSING_FIELDS: "
             + ", ".join(field_status["missing_fields"])
         )
+
+    _note_script(c, signals, contributing=suspicion > 0)
 
     # Normal-looking with enough cheap fields → KEEP without Stage 2
     if suspicion == 0 and not insufficient_stage1_fields and not dormancy_escalate:
@@ -591,6 +634,8 @@ def stage2_classify(
         bot_like = False  # a mismatch alone is never enough: at most REVIEW
     if id_verified:
         bot_like = False
+
+    _note_script(c, signals, contributing=bot_score > 0)
 
     if bot_like and inactive:
         label: FinalLabel = "BOT-LIKE + INACTIVE / REMOVE CANDIDATE"

@@ -130,6 +130,18 @@ def flags_text(acct: dict) -> str:
     return (" ⚠ " + ", ".join(out)) if out else ""
 
 
+def churn_text(acct: dict) -> str:
+    """' · churn: left <date>, came back <date> (latest of N)' when the owner's saved scans show it. Evidence only.
+    Empty when there is no churn or the history is 'Not available' (never invented)."""
+    events = [e for e in (acct.get("churn_events") or ()) if isinstance(e, dict)]
+    cycles = acct.get("churn_cycles")
+    if not events or not isinstance(cycles, int) or isinstance(cycles, bool) or cycles < 1:
+        return ""
+    last = events[-1]
+    return (f" · churn: left {last.get('left') or NA}, came back {last.get('came_back') or NA}"
+            f"{f' (latest of {cycles})' if cycles > 1 else ''}")
+
+
 def option_label(n: int, acct: dict, tail: str = "") -> str:
     lab = f"{n}. @{handle(acct)} — {counts_text(acct)}{flags_text(acct)}"
     return lab + (f" — {tail}" if tail else "")
@@ -142,7 +154,7 @@ def details_text(acct: dict) -> str:
     joined = str(g("created_at") or g("account_created") or "")[:10] or NA
     last = str(g("last_post_at") or g("most_recent_post_at") or "")[:16].replace("T", " ") or NA
     sig = [str(s) for s in (g("signals") or ()) if s]
-    out = f"joined {joined} · last post {last}"
+    out = f"joined {joined} · last post {last}{churn_text(acct)}"
     return out + (f" · signals: {'; '.join(sig[:4])}" if sig else "")
 
 
@@ -158,7 +170,7 @@ def links_message(title: str, numbered: list[tuple[int, dict]], reason_key: str 
 
 
 LABEL_TEXT = {"bot": "likely bot", "review": "worth a closer look"}
-_BOILER = ("unverified", "you follow", "account based in", "30-day activity", "last post date", "x account country")
+_BOILER = ("unverified", "you follow", "follow/unfollow churn: not available", "account based in", "30-day activity", "last post date", "x account country")
 
 
 def kind(acct: dict) -> str:
@@ -180,7 +192,7 @@ def round_line(n: int, acct: dict) -> str:
     joined = (about_joined if about_joined not in (None, "", NA) else
               str(acct.get("joined") or acct.get("created_at") or acct.get("account_created") or "")[:10] or NA)
     return (f"{n}. [@{h}]({link(acct)}) — {LABEL_TEXT[kind(acct)]} — {stats_text(acct)} · joined {joined}"
-            f"{flags_text(acct)} — {round_reason(acct)}")
+            f"{flags_text(acct)}{churn_text(acct)} — {round_reason(acct)}")
 
 
 def round_title(r: int, m: int) -> str:

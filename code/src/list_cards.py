@@ -80,6 +80,7 @@ def build_cards(user_key: str, snapshot_id: str, root=None) -> list[dict]:
     scope = snap.get("scope", ls.SCOPE_ALL)
     lists = [r for r in snap.get("lists", []) if (scope == ls.SCOPE_ALL or not r.get("protected"))
              and not r.get("kept")]
+    lists.sort(key=lambda r: ({ls.NEGATIVE: 0, ls.REVIEW: 1}.get(r.get("tone"), 2), str(r.get("name") or "").lower()))
     cards, numbering = [], []
     for c0 in range(0, len(lists), CARD_SIZE):
         group = lists[c0:c0 + CARD_SIZE]

@@ -54,6 +54,7 @@ def run_round(user_key: str, snapshot_id: str, round_no: int, answer, adapter, *
         except rr.RefusedError as exc:
             summary = {"removed_handles": [], "skipped": [], "stopped_reason": "refused", "stopped_message": str(exc)}
     done = {_h(h) for h in (summary or {}).get("removed_handles", [])}
+    pending = {_h(h) for h in (summary or {}).get("pending") or []}
     skipped = {_h(s["handle"]): s["reason"] for s in (summary or {}).get("skipped", [])}
     stop = (summary or {}).get("stopped_reason")
     lines = []
@@ -65,11 +66,18 @@ def run_round(user_key: str, snapshot_id: str, round_no: int, answer, adapter, *
             lines.append(f"✅ {n}. @{h} — terminated (verified on X, logged to the Graveyard)")
         elif _h(h) in skipped:
             lines.append(f"⏭ {n}. @{h} — not removed: {skipped[_h(h)]}")
+        elif _h(h) in pending:
+            lines.append(f"⏸ {n}. @{h} — pending (awaiting retry)")
         else:
             lines.append(f"⏸ {n}. @{h} — not done" + (f": stopped ({stop})" if stop else ""))
-    day_stopped = stop in ("warning", "rate limit")
+    day_stopped = stop in getattr(rr, "DAY_STOP_REASONS", ("warning", "rate limit"))
     if day_stopped:
-        lines.append("X showed a warning, so I stopped for today. The rest stay selected for tomorrow's run.")
+        if stop == "warning":
+            lines.append("X showed a warning, so I stopped for today. The rest stay selected for tomorrow's run.")
+        else:
+            lines.append(f"Stopped for today ({stop}). The rest stay selected for tomorrow's run.")
+    if (summary or {}).get("verified_check"):
+        lines.append(summary["verified_check"])
     bk = records.after_write(user_key, root) if backup else {}
     nxt = round_no + 1 if round_no < total and not day_stopped else None
     return {"round": round_no, "of": total, "selected": sorted(sel), "summary": summary, "backup": bk,

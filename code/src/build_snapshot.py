@@ -141,6 +141,14 @@ def _stable_user_id(record: dict[str, Any]) -> str:
     return "Not available"
 
 
+def _churn_cycles(record: dict[str, Any]) -> int | str | None:
+    """Churn cycle count set by churn.annotate_records. Anything else is unknown, never invented."""
+    value = record.get("churn_cycles")
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return "Not available" if value == "Not available" else None
+
+
 def candidate_from_raw(record: dict[str, Any], always_keep: Iterable[Any] = ()) -> Candidate:
     """Map common exported/X list fields into the classifier's Candidate."""
     record = normalize_list_or_api_record(record)
@@ -202,6 +210,8 @@ def candidate_from_raw(record: dict[str, Any], always_keep: Iterable[Any] = ()) 
         days_inactive=_int(_first(record, "days_inactive")),
         activity=activity_from_raw(record),
         deep_inspected=deep_inspected,
+        churn_cycles=_churn_cycles(record),
+        churn_events=[e for e in (record.get("churn_events") or []) if isinstance(e, dict)],
         raw=dict(record),
     )
 
@@ -292,6 +302,9 @@ def _ui_candidate(candidate: Candidate, result: dict[str, Any], inactivity_thres
         "removal_card_eligible": bool(result.get("removal_card_eligible", result.get("candidate", False))),
         "impersonation_flag": bool(result.get("impersonation_flag")),
         "person_check": result.get("person_check"),
+        # v3.5.26 follow/unfollow churn (evidence only). int cycles, or "Not available" without enough history.
+        "churn_cycles": candidate.churn_cycles if candidate.churn_cycles is not None else "Not available",
+        "churn_events": list(candidate.churn_events or []),
         **_mutual_inactivity(candidate, inactivity_threshold_days),
     }
 

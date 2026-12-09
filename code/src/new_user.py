@@ -33,10 +33,10 @@ import sys
 from pathlib import Path
 
 try:
-    from . import daily_routine, memory, records, rules_book, sheet_layout, terminate_reminder
+    from . import daily_routine, memory, owner_prefs, records, rules_book, sheet_layout, terminate_reminder
     from .storage import PROJECT_ROOT, user_data_root, user_data_relative, validate_user_key, apply_user_permissions
 except ImportError:  # pragma: no cover
-    import daily_routine, memory, records, rules_book, sheet_layout, terminate_reminder
+    import daily_routine, memory, owner_prefs, records, rules_book, sheet_layout, terminate_reminder
     from storage import PROJECT_ROOT, user_data_root, user_data_relative, validate_user_key, apply_user_permissions
 
 
@@ -51,6 +51,11 @@ SETUP_QUESTIONS = [
     "Want me to also check the X lists you've been added to and flag negative ones? (yes/no; default: no, you can turn it on any time)",
     terminate_reminder.SETUP_QUESTION,
     terminate_reminder.SETUP_TIME_QUESTION,
+    owner_prefs.AUTO_QUESTION,
+    owner_prefs.SCOPE_QUESTION,
+    owner_prefs.CSV_QUESTION,
+    owner_prefs.LIST_CADENCE_QUESTION,
+    owner_prefs.DAILY_SCAN_QUESTION,
     memory.SETUP_QUESTION,
     memory.SETUP_REPO_QUESTION,
 ]
@@ -72,10 +77,20 @@ def create_user(user_key: str, handle: str, *, daily_cap, scan_time: str, lists_
                 memory_backup: bool = False, memory_backup_repo: str | None = None,
                 root: str | Path | None = None, protected_handles=(), manual: bool = False,
                 time_zone: str | None = None, records_backup: str = "pending",
-                records_repo: str | None = None) -> Path:
+                records_repo: str | None = None, auto_removal: bool = False,
+                cleanup_scope: str = "everything_suspicious", csv_backup: str = "weekly",
+                list_check: str = "nightly", daily_scan_on: bool = True) -> Path:
     validate_user_key(user_key)
     daily_cap = validate_cap(daily_cap)
     scan_time = daily_routine.validate_time(scan_time)
+    if cleanup_scope in owner_prefs.SCOPE_LABELS.values():
+        cleanup_scope = next(k for k, v in owner_prefs.SCOPE_LABELS.items() if v == cleanup_scope)
+    elif cleanup_scope not in owner_prefs.SCOPE_LABELS:
+        raise ValueError("cleanup scope must be everything_suspicious or only_the_worst")
+    if csv_backup not in ("weekly", "monthly"):
+        raise ValueError("csv backup cadence must be weekly or monthly")
+    if list_check not in ("nightly", "weekly"):
+        raise ValueError("list check cadence must be nightly or weekly")
     if not handle or not handle.lstrip("@"):
         raise ValueError("owner X handle is required")
     handle = "@" + handle.lstrip("@")
@@ -91,6 +106,11 @@ def create_user(user_key: str, handle: str, *, daily_cap, scan_time: str, lists_
                daily_removal_cap=daily_cap,
                daily_scan={"time": scan_time, "reminder_via_front_door": bool(reminder)},
                lists={"enabled": bool(lists_enabled)},
+               auto_removal={"enabled": bool(auto_removal)},
+               cleanup_scope=owner_prefs.cleanup_scope({"cleanup_scope": cleanup_scope}),
+               cadence={"csv_backup": csv_backup if csv_backup in ("weekly", "monthly") else "weekly",
+                        "list_check": list_check if list_check in ("nightly", "weekly") else "nightly",
+                        "daily_scan": "on" if daily_scan_on else "off"},
                terminate_reminder=terminate_reminder.initial_section(
                    terminate_reminder_on, terminate_reminder_time, time_zone,
                    terminate_reminder_cadence, terminate_reminder_weekday),

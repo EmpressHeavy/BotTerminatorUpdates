@@ -9,6 +9,28 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+def _verified_report_line(classifications) -> str:
+    """One line for the nightly scan report. No badge read stays a no-read line, never a guess."""
+    try:
+        from . import visual_verified as vv
+    except ImportError:  # pragma: no cover
+        import visual_verified as vv
+    records = []
+    for item in classifications or []:
+        if isinstance(item, dict):
+            records.append(item)
+            continue
+        if not isinstance(item, (tuple, list)):
+            continue
+        for part in item:
+            raw = getattr(part, "raw", None)
+            if isinstance(raw, dict) and any(k in raw for k in ("badge_state", "visual_profile", "elements")):
+                records.append(raw)
+            elif isinstance(part, dict) and any(k in part for k in ("badge_state", "visual_profile", "elements")):
+                records.append(part)
+    return vv.report_line(records)
+
+
 try:  # Works as a module and as `python src/run_classify_pipeline.py`.
     from .build_snapshot import build_snapshot, candidate_from_raw
     from .classify import classify
@@ -98,6 +120,26 @@ def run_pipeline(
     has_enrichment = enrichment_dir.is_dir() and any(enrichment_dir.glob("*.json"))
     keep_entries = load_always_keep(root, user_key=user_key)
 
+    # v3.5.26: follow/unfollow churn comes from this owner's own earlier saved scans (read only), and an
+    # info-only list of followed-back accounts that unfollowed. Both are computed BEFORE this scan is saved.
+    # Neither acts on X, and a failure here never blocks a scan.
+    churn_summary = unfollowers = None
+    try:
+        try:
+            from . import churn as _churn
+        except ImportError:  # pragma: no cover
+            import churn as _churn
+        _now_iso = datetime.now().astimezone().isoformat()
+        churn_summary = _churn.annotate_records(raw_followers, user_key, root, current_at=_now_iso)
+        unfollowers = _churn.followed_unfollowers(user_key, root, current_records=raw_followers, current_at=_now_iso)
+    except Exception as exc:  # noqa: BLE001 - evidence only; missing means "Not available"
+        _churn = None
+        churn_summary = {"available": False, "reason": f"churn check failed ({type(exc).__name__})",
+                         "churners": 0, "strong_churners": 0}
+        for _rec in raw_followers:
+            if isinstance(_rec, dict):
+                _rec.setdefault("churn_cycles", "Not available")
+
     # Chunked, checkpointed classification: every record is classified (no sampling cap);
     # a record that cannot be classified is labelled NOT EVALUATED, never KEEP.
     inactivity_cfg = load_inactivity_config(user_root)
@@ -176,12 +218,21 @@ def run_pipeline(
         "snapshot_dir": str(snapshot_dir),
         "note": note,
         "metrics": metrics,
+        "verified_check": _verified_report_line(classifications),
+        "churn": churn_summary,
+        "followed_unfollowers": unfollowers,
+        "churn_report_lines": (_churn.report_lines(churn_summary, unfollowers) if _churn else []),
         "classification_coverage": {
             "total": batch["total"], "classified": batch["classified"],
             "not_evaluated": batch["not_evaluated"], "chunks": batch["chunks"],
             "resumed_chunks": batch["resumed_chunks"],
         },
     }
+    if _churn is not None and unfollowers is not None:
+        try:
+            _churn.write_unfollowers(user_key, snapshot_id, unfollowers, root)
+        except OSError:  # pragma: no cover - the report still carries the list
+            pass
     report_path = user_root / "last_scan_report.json"
     save_json(report_path, report)
     # The snapshot meta already contains metrics; this separate file is convenient for scripts.
